@@ -16,6 +16,12 @@ secret*.yaml
 *.snapshot
 
 # Talos OS config
-talosconfig
-controlplane.yaml
-worker.yaml
+**/talosconfig
+**/controlplane.yaml
+**/worker.yaml
+**/secrets.yaml
+**/talos/generated/**
+
+# Kubernetes config
+**/kubeconfig
+*.kubeconfig

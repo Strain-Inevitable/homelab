@@ -1,178 +1,216 @@
 # Strain-Inevitable's Talos OS Kubernetes Home Lab
+
+A declarative, defense-in-depth Kubernetes homelab built on **Proxmox VE**, **Talos OS**, **HashiCorp Terraform**, **Tailscale**, and **HashiCorp Vault**.
+
 ## Pre-requisites
-- [Talos OS](www.siderolabs.com/talos-linux)
-- [Proxmox](www.proxmox.com/en) (or another hypervisor of your choice)
+
+- [Talos OS](https://www.siderolabs.com/talos-linux) (immutable, API-driven Kubernetes OS)
+- [Proxmox VE](https://www.proxmox.com/en) (or an equivalent Type-1 hypervisor supporting UEFI Secure Boot and vTPM 2.0)
+- [HashiCorp Terraform](https://developer.hashicorp.com/terraform) (`>= 1.5`)
+- [`talosctl`](https://www.talos.dev/latest/talos-guides/install/talosctl/) and [`kubectl`](https://kubernetes.io/docs/tasks/tools/)
+- [Tailscale](https://tailscale.com/) account with an OAuth client for operator-based API proxying
+
+---
+
 ## Setup
+
 ### Installing Talos OS
+
 > [!IMPORTANT]
-> These instructions may be different if you used a different hypervisor.
+> These instructions target Proxmox VE. Adjust hardware emulation and firmware settings accordingly if you use a different hypervisor.
 
 <details>
 <summary>Prepping the ISO</summary>
 
-- Go to Talos's [image factory](factory.talos.dev/)
-- Choose `Cloud Server`
-- Choose `1.14.6`
-- Choose `Nocloud`
-- Choose `amd64` and enable Secure Boot
-- Choose *only* `siderolabs/qemu-guest-agent (11.1.1)`
-- Leave both boxes blank and choose `UEFI only`
-- Copy the link *(do not download)* from under `SecureBoot ISO` and open Proxmox.
-- Go to your Proxmox node's physical storage volume and select `ISO Images`
-- Click on `Download from URL`
-- Paste the link into the top box and click `Query URL`
-- Click on `Download`
+1. Open the Talos [Image Factory](https://factory.talos.dev/).
+2. Select **Cloud Server** as the hardware type.
+3. Select Talos version **1.14.6**.
+4. Select **Nocloud** as the platform.
+5. Select **amd64** architecture and enable **Secure Boot**.
+6. Under system extensions, select **only** `siderolabs/qemu-guest-agent` (`11.1.1`) to minimize the OS attack surface while enabling hypervisor telemetry and graceful shutdowns.
+7. Leave customization boxes blank and choose **UEFI only**.
+8. Copy the download link under **SecureBoot ISO** (do not download it to your workstation).
+9. In Proxmox VE, navigate to your node's ISO storage volume $\rightarrow$ **ISO Images** $\rightarrow$ **Download from URL**.
+10. Paste the URL, click **Query URL**, and click **Download**.
+
 </details>
+
 <details>
 <summary>Setting up the VMs</summary>
 
-- Click `Create VM`
-    <details>
-    <summary>General Tab</summary>
+Click **Create VM** in Proxmox VE and configure each tab as follows:
 
-    - Set a VMID and a Name for your VM that indicates it is a control plane
-    - Optionally, set a tag or multiple tags
-    - Click `Next`
-    </details>
-    <details>
-    <summary>OS Tab</summary>
+<details>
+<summary>General Tab</summary>
 
-    - For the `ISO Image:` field, choose the name of the ISO you just downloaded
-    - Click `Next`
-    </details>
-    <details>
-    <summary>System Tab</summary>
+- Assign a unique **VMID** (e.g., `700`) and descriptive **Name** (e.g., `kubeControl`) indicating a control-plane node.
+- Optionally assign tags for resource grouping, then click **Next**.
 
-    - For `Machine:` choose `q35`
-    - For `BIOS:` choose `OVFM (UEFI)`
-    - Ensure that `Add EFI Disk:` is selected
-    - For `EFI Storage:` select the same volume your VM is on
-    - Ensure that `Pre-enroll Keys:` is *not* selected
-    - For `SCSI Controller:` choose `VirtIO SCSI` *(there is currently a bug that causes failure on `VirtIO SCSI single`)*
-    - Ensure that `QEMU Agent:` is selected
-    - Ensure that `Add TPM:` is selected
-    - Select a secure storage for the TPM
-    - Ensure that `Version:` is set to 2.0
-    - Click `Next`
-    </details>
-    <details>
-    <summary>Disks Tab</summary>
-
-    - For `Disk size (GiB):` set the field to 100
-    - Ensure that `SSID emulation:` is selected if you are using SSID
-    - For `Cache:` choose `Write through` or `No cache`
-    - Ensure that `Discard:` is selected
-    - Click `Next`
-    </details>
-    <details>
-    <summary>CPU Tab</summary>
-
-    - For `Cores:` set the field to 2
-    - For `Type:` choose `host`
-    - Click `Next`
-    </details>
-    <details>
-    <summary>Memory Tab</summary>
-
-    - For `Memory (MiB):`
-        - Recommended: 4096
-        - Required: 2048
-    - Ensure that `Ballooning Device:` is *not* selected
-    - Click `Next`
-    </details>
-    <details>
-    <summary>Network Tab</summary>
-
-    - For `Bridge:` choose the bridge you intend to host the machines on
-    - For `Model:` choose `VirtIO`
-    - Click `Next`
-    </details>
-    <details>
-    <summary>Confirm Tab</summary>
-
-    - Go over all of the values above to ensure they are correct
-    - Ensure that `Start after created` is selected
-    - Click `Finish`
-    - Write down the IP in the top right corner
-    </details>
-    <details>
-    <summary>Worker Node 1</summary>
-
-    - Repeat the above process with these changes:
-        - Set an appropriate VMID and Name for your first worker node.
-        - For `Cores:` set the field to 4
-        - For `Memory (MiB):`
-            - Recommended: 16384
-            - Required: 6144
-    - Be sure to write down this IP too
-    </details>
-    <details>
-    <summary>Worker Node 2</summary>
-
-    - Right click on Worker Node 1
-    - Select `Clone`
-    - Set an appropriate VMID and Name for your second worker node.
-    - Write down this IP
-    </details>
 </details>
 
+<details>
+<summary>OS Tab</summary>
+
+- Set **ISO Image** to the Talos `1.14.6` Secure Boot ISO downloaded in the previous step, then click **Next**.
+
+</details>
+
+<details>
+<summary>System Tab</summary>
+
+- **Machine:** `q35` (modern PCIe chipset required for UEFI and vTPM support)
+- **BIOS:** `OVMF (UEFI)`
+- **Add EFI Disk:** Checked; set **EFI Storage** to the same datastore as the VM disk
+- **Pre-enroll Keys:** **Unchecked** (allows Talos Secure Boot keys to enroll cleanly without third-party Microsoft UEFI keys)
+- **SCSI Controller:** `VirtIO SCSI` *(avoids known boot hangs with `VirtIO SCSI single`)*
+- **QEMU Agent:** Checked
+- **Add TPM:** Checked; select local/shared datastore and set **Version** to `2.0` (provides hardware-backed key sealing for LUKS2 disk encryption)
+- Click **Next**.
+
+</details>
+
+<details>
+<summary>Disks Tab</summary>
+
+- **Disk size (GiB):** `100`
+- **SSD emulation:** Checked (if backed by SSD/NVMe storage)
+- **Cache:** `Write through` or `No cache` (prevents data loss on host power interruption)
+- **Discard:** Checked (enables TRIM/unmap space reclamation)
+- Click **Next**.
+
+</details>
+
+<details>
+<summary>CPU Tab</summary>
+
+- **Cores:** `2`
+- **Type:** `host` (exposes native CPU flags for AES-NI cryptographic acceleration)
+- Click **Next**.
+
+</details>
+
+<details>
+<summary>Memory Tab</summary>
+
+- **Memory (MiB):** `4096` recommended (`2048` minimum)
+- **Ballooning Device:** **Unchecked** (prevents dynamic memory reclamation/swapping and ensures predictable `etcd` and control-plane latency)
+- Click **Next**.
+
+</details>
+
+<details>
+<summary>Network Tab</summary>
+
+- **Bridge:** Select your target LAN bridge (e.g., `vmbr0`)
+- **Model:** `VirtIO` (paravirtualized network adapter)
+- Click **Next**.
+
+</details>
+
+<details>
+<summary>Confirm Tab</summary>
+
+- Review all hardware parameters, check **Start after created**, and click **Finish**.
+- Note the DHCP-assigned IP address displayed in the VM **Summary** tab.
+
+</details>
+
+<details>
+<summary>Worker Node 1</summary>
+
+Repeat the VM creation workflow above with the following resource adjustments:
+
+- Assign an appropriate **VMID** (e.g., `710`) and **Name** (e.g., `kubeWorker0`).
+- **Cores:** `4`
+- **Memory (MiB):** `16384` recommended (`6144` minimum)
+- Record the assigned IP address.
+
+</details>
+
+<details>
+<summary>Worker Node 2</summary>
+
+- Right-click **Worker Node 1** in Proxmox and select **Clone** (Full Clone).
+- Assign a unique **VMID** (e.g., `720`) and **Name** (e.g., `kubeWorker1`).
+- Start the VM and record its unique MAC and IP address.
+
+</details>
+
+</details>
+
+---
+
 ### Setting up Kubernetes
+
 <details>
 <summary>Installing Controls</summary>
 
-#### talosctl
-```shell
-curl -sL "https://talos.dev/install" | sh
-talosctl version
-```
-#### kubectl
-```shell
-curl -LO "https://dl.k8s.io/release/$(curl -L -s https://dl.k8s.io/release/stable.txt)/bin/linux/amd64/kubectl.sha256"
-echo "$(cat kubectl.sha256)  kubectl" | sha256sum --check
-sudo install -o root -g root -m 0755 kubectl /usr/local/bin/kubectl
-kubectl version
-```
-#### HashiCorp Terraform
-<details>
-<summary>Debian/Ubuntu</summary>
+#### `talosctl`
 
 ```shell
-wget -O - https://apt.releases.hashicorp.com/gpg | sudo gpg --dearmor -o /usr/share/keyrings/hashicorp-archive-keyring.gpg
-echo "deb [arch=$(dpkg --print-architecture) signed-by=/usr/share/keyrings/hashicorp-archive-keyring.gpg] https://apt.releases.hashicorp.com $(grep -oP '(?<=UBUNTU_CODENAME=).*' /etc/os-release || lsb_release -cs) main" | sudo tee /etc/apt/sources.list.d/hashicorp.list
+curl -sL "[https://talos.dev/install](https://talos.dev/install)" | sh
+talosctl version
+```
+
+#### `kubectl`
+
+```shell
+curl -LO "[https://dl.k8s.io/release/$(curl](https://dl.k8s.io/release/$(curl) -L -s [https://dl.k8s.io/release/stable.txt)/bin/linux/amd64/kubectl](https://dl.k8s.io/release/stable.txt)/bin/linux/amd64/kubectl)"
+curl -LO "[https://dl.k8s.io/release/$(curl](https://dl.k8s.io/release/$(curl) -L -s [https://dl.k8s.io/release/stable.txt)/bin/linux/amd64/kubectl.sha256](https://dl.k8s.io/release/stable.txt)/bin/linux/amd64/kubectl.sha256)"
+echo "$(cat kubectl.sha256)  kubectl" | sha256sum --check
+sudo install -o root -g root -m 0755 kubectl /usr/local/bin/kubectl
+kubectl version --client
+```
+
+#### HashiCorp Terraform
+
+<details>
+<summary>Debian / Ubuntu</summary>
+
+```shell
+wget -O - [https://apt.releases.hashicorp.com/gpg](https://apt.releases.hashicorp.com/gpg) | sudo gpg --dearmor -o /usr/share/keyrings/hashicorp-archive-keyring.gpg
+echo "deb [arch=$(dpkg --print-architecture) signed-by=/usr/share/keyrings/hashicorp-archive-keyring.gpg] [https://apt.releases.hashicorp.com](https://apt.releases.hashicorp.com) $(grep -oP '(?<=UBUNTU_CODENAME=).*' /etc/os-release || lsb_release -cs) main" | sudo tee /etc/apt/sources.list.d/hashicorp.list
 sudo apt update && sudo apt install terraform
 ```
+
 </details>
+
 <details>
-<summary>CentOS/RHEL</summary>
+<summary>CentOS / RHEL</summary>
 
 ```shell
 sudo yum install -y yum-utils
-sudo yum-config-manager --add-repo https://rpm.releases.hashicorp.com/RHEL/hashicorp.repo
+sudo yum-config-manager --add-repo [https://rpm.releases.hashicorp.com/RHEL/hashicorp.repo](https://rpm.releases.hashicorp.com/RHEL/hashicorp.repo)
 sudo yum -y install terraform
 ```
+
 </details>
+
 <details>
 <summary>Fedora</summary>
 
 ```shell
-wget -O- https://rpm.releases.hashicorp.com/fedora/hashicorp.repo | sudo tee /etc/yum.repos.d/hashicorp.repo
+wget -O- [https://rpm.releases.hashicorp.com/fedora/hashicorp.repo](https://rpm.releases.hashicorp.com/fedora/hashicorp.repo) | sudo tee /etc/yum.repos.d/hashicorp.repo
 sudo yum list available | grep hashicorp
 sudo dnf -y install terraform
 ```
-</details>
+
 </details>
 
-### Preparing the repo
+</details>
+
 <details>
-<summary>Pre-Deployment Hygiene</summary>
+<summary>Preparing the Repo</summary>
+
+Create the repository structure and configure `.gitignore` before generating secrets or Terraform state:
 
 ```shell
-cd
-mkdir homelab && cd homelab
+mkdir -p ~/homelab && cd ~/homelab
 nano .gitignore
 ```
-```nano
-\# Terraform state and local plans (sensitive metadata)
+
+```gitignore
+# Terraform state and local plans (contain sensitive metadata)
 .terraform/
 *.tfstate
 *.tfstate.*
@@ -180,114 +218,188 @@ nano .gitignore
 plan
 tfplan
 
-\# Secret variable files
+# Secret variable files
 *.tfvars
 *.auto.tfvars
 secret*.yaml
 
-\#Environments
+# Environments
 .env
 *.snapshot
 
-\# Talos OS config
-talos/controlplane.yaml
-talos/worker.yaml
-talos/talosconfig
+# Talos OS config
+**/talosconfig
+**/controlplane.yaml
+**/worker.yaml
+**/secrets.yaml
+**/talos/generated/**
 ```
-</details>
-<details>
-<summary>Staging the files</summary>
+
+Initialize and push the repository:
 
 ```shell
 cd ~/homelab
 git init -b main
-git add */*
+git add .gitignore README.md providers.tf apps/ scripts/ struct/
 git commit -m "Initial commit"
 gh repo create --source=. --public --push
 ```
+
 </details>
 
-### Initializing Kubernetes
 <details>
-<summary>Creating the configs</summary>
+<summary>Initializing Kubernetes</summary>
+
+Generate base Talos machine configurations and apply role-specific and TPM 2.0 disk-encryption patches (automated via `scripts/config-talos.sh`):
 
 ```shell
-mkdir -p talos
-talosctl gen config <cluster-name> https://<control-plane-ip>:6443 -o talos/
-nano talos/tpmEncryption.yaml
+mkdir -p struct/talos/generated struct/talos/patches
+talosctl gen config <cluster-name> https://<control-plane-ip>:6443 -o struct/talos/generated/
+nano struct/talos/patches/tpm-encryption.yaml
 ```
-```nano
+
+```yaml
 apiVersion: v1alpha1
-     kind: VolumeConfig
-     name: STATE
-     encryption:
-       provider: luks2
-       keys:
-         - slot: 0
-           tpm: {}
-     ---
-     apiVersion: v1alpha1
-     kind: VolumeConfig
-     name: EPHEMERAL
-     encryption:
-       provider: luks2
-       keys:
-         - slot: 0
-           tpm: {}
-           lockToState: true
+kind: VolumeConfig
+name: STATE
+encryption:
+  provider: luks2
+  keys:
+    - slot: 0
+      tpm: {}
+---
+apiVersion: v1alpha1
+kind: VolumeConfig
+name: EPHEMERAL
+encryption:
+  provider: luks2
+  keys:
+    - slot: 0
+      tpm: {}
+      lockToState: true
 ```
-```shell
-talosctl machineconfig patch talos/controlplane.yaml \
-> --patch @talos/tpmEncryption.yaml -o talos/controlplane.yaml
-talosctl machineconfig patch talos/worker.yaml \
-> --patch @talos/tpmEncryption.yaml -o talos/worker.yaml
-chmod 600 talos/*
-```
-</details>
-<details>
-<summary>Patching and booting</summary>
+
+Patch the generated control-plane and worker manifests and lock down file permissions:
 
 ```shell
-talosctl apply-config --insecure -n <control-plane-ip> -f talos/controlplane.yaml
-talosctl apply-config --insecure -n <worker1-ip> -f talos/worker.yaml
-talosctl apply-config --insecure -n <worker2-ip> -f talow/worker.yaml
+talosctl machineconfig patch struct/talos/generated/controlplane.yaml \
+  --patch @struct/talos/patches/base.yaml \
+  --patch @struct/talos/patches/controlplane.yaml \
+  --patch @struct/talos/patches/tpm-encryption.yaml \
+  -o struct/talos/generated/controlplane.yaml
+
+talosctl machineconfig patch struct/talos/generated/worker.yaml \
+  --patch @struct/talos/patches/base.yaml \
+  --patch @struct/talos/patches/worker.yaml \
+  --patch @struct/talos/patches/tpm-encryption.yaml \
+  -o struct/talos/generated/worker.yaml
+
+chmod 600 struct/talos/generated/*
+```
+
+Apply configurations to each node, bootstrap `etcd`, and retrieve `kubeconfig`:
+
+```shell
+talosctl apply-config --insecure -n <control-plane-ip> -f struct/talos/generated/controlplane.yaml
+talosctl apply-config --insecure -n <worker1-ip> -f struct/talos/generated/worker.yaml
+talosctl apply-config --insecure -n <worker2-ip> -f struct/talos/generated/worker.yaml
 
 talosctl bootstrap -n <control-plane-ip>
 talosctl kubeconfig -n <control-plane-ip>
 ```
-</details>
-<details>
-<summary>Verifying secure boot</summary>
 
-For every node:
+</details>
+
+<details>
+<summary>Verifying Secure Boot & Volume Encryption</summary>
+
+Run the following on every node (`<control-plane-ip>`, `<worker1-ip>`, `<worker2-ip>`) to confirm UEFI Secure Boot enforcement and TPM-sealed LUKS2 volumes:
+
 ```shell
 talosctl get securitystate -n <node-ip>
 talosctl get volumestatus STATE -n <node-ip> -o yaml
 talosctl get volumestatus EPHEMERAL -n <node-ip> -o yaml
 ```
+
 </details>
 
-> [!NOTE]
-> **TODO:** Continue setup from here
+---
 
-## Security
+## Security Architecture: The 4Cs of Cloud-Native Security
+
+This homelab implements defense-in-depth using the **4Cs of Cloud-Native Security** (**Cloud**, **Cluster**, **Container**, and **Code**), where each outer layer protects the inner layers from unauthorized access, tampering, and lateral movement.
+
+| 4Cs Layer | Homelab Controls & Settings | Governing Standards & Documents |
+| :--- | :--- | :--- |
+| **1. Cloud** *(Infrastructure & Perimeter)* | Proxmox Datacenter & VM default-`DROP` firewalls, `trusted_k8s` IPSet, `k8s_nodes` security group, `macfilter`, `ipfilter` + per-VM `ipfilter-net0` `/32` anti-spoofing, OVMF Secure Boot, vTPM 2.0, LUKS2 encryption (`lockToState: true`), disabled memory ballooning | • **Kubernetes Docs:** *Overview of Cloud Native Security (4Cs)*<br>• **NIST SP 800-53 Rev. 5:** `SC-7`, `SC-28`, `SI-7`, `IA-3`, `CM-6`<br>• **NIST SP 800-190:** *Application Container Security Guide* (§4.5 Host/Hardware)<br>• **CIS Benchmarks:** Host Firewall & UEFI Hardening |
+| **2. Cluster** *(Control Plane, Identity & Secrets)* | Talos mTLS API-only management (zero SSH/console), Tailscale MagicDNS/HTTPS & `tailscale-operator` API server proxy (port `6443` hidden from LAN/WAN), Kubernetes RBAC, HashiCorp Vault Shamir unseal (3-of-5) + root token revocation, `cert-manager` PKI | • **Kubernetes Docs:** *Overview of Cloud Native Security (4Cs)*<br>• **NSA/CISA:** *Kubernetes Hardening Guide* (Network Separation, AuthN/RBAC, Secrets)<br>• **NIST SP 800-53 Rev. 5:** `AC-2`, `AC-3`, `AC-6`, `IA-2`, `SC-8`, `SC-12`<br>• **CIS Kubernetes Benchmark:** §1 (Control Plane) & §5 (RBAC) |
+| **3. Container** *(Runtime & Image Hardening)* | Immutable read-only `squashfs` OS filesystem, minimal Image Factory schematic (`qemu-guest-agent` only, no shells/package managers), `containerd` namespace/cgroup isolation, isolated `local-path-storage` PVs | • **Kubernetes Docs:** *Overview of Cloud Native Security (4Cs)*<br>• **NIST SP 800-190:** *Application Container Security Guide* (§4.1 Images, §4.4 Runtime)<br>• **NIST SP 800-53 Rev. 5:** `CM-7`, `SC-39`, `SI-7`<br>• **CIS Kubernetes Benchmark:** §5.2 (Pod Security Standards) |
+| **4. Code** *(IaC, Drift Control & Secret Hygiene)* | Declarative Terraform HCL modules (`apps/*`, `struct/vault-config/`), modular Talos YAML patches (`struct/talos/patches/`), strict `.gitignore` rules excluding state/keys/configs, `sensitive = true` HCL variables | • **Kubernetes Docs:** *Overview of Cloud Native Security (4Cs)*<br>• **NIST SP 800-53 Rev. 5:** `CM-2`, `CM-3`, `SA-10`, `IA-5(7)`<br>• **OWASP:** *Infrastructure as Code (IaC) Security* & *Secrets Management Cheat Sheets* |
+
+---
+
 ### The First C: Cloud
-<details>
-<summary>Tailscale</summary>
 
-In the Tailscale Admin Console -> DNS, enable:
-- MagicDNS
-- HTTPS Certificates
-In your terminal:
-```shell
-mkdir -p infrastructure && cd infrastructure
-mkdir -p tailscale && cd tailscale
-nano tailscale.tf
-```
-```nano
+The **Cloud** layer secures the physical/virtualized compute host, hypervisor network perimeter, firmware integrity, and storage at rest. Because all inner layers rely on the underlying infrastructure, compromising the hypervisor or network perimeter compromises the entire cluster.
+
+> [!IMPORTANT]
+> Configure static DHCP leases and add your admin workstation IP to `trusted_k8s` **before** enabling the Proxmox Datacenter Firewall to prevent administrative lockout.
+
+<details>
+<summary>Network Perimeter & Hypervisor Hardening</summary>
+
+#### Settings in Place (`apps/proxmox/proxmox.tf` & `apps/proxmox/firewall.tf`)
+
+1. **Static IP & MAC Binding:** Router DHCP reservations pin the Proxmox host, admin workstation, and Talos nodes (`controlplane`, `worker1`, `worker2`) to deterministic LAN IPs (`var.talos_nodes`).
+2. **Datacenter IPSet (`trusted_k8s`):** Aggregates authorized management and cluster endpoints—the admin workstation IP (`/32`), each Talos node IP (`/32`), and the Tailscale CGNAT range (`100.64.0.0/10`).
+3. **Datacenter Perimeter Firewall (`proxmox_virtual_environment_cluster_firewall`):**
+   - `enabled = true`, `input_policy = "DROP"`, `output_policy = "ACCEPT"`.
+   - Inbound rule permits TCP ports `8006` (Proxmox Web UI/API) and `22` (SSH) **exclusively** from `+trusted_k8s` (the `+` prefix references the Datacenter IPSet).
+4. **Datacenter Security Group (`k8s_nodes`):**
+   - **Rule 0:** `IN ACCEPT` UDP `67:68` (permits DHCP lease renewals).
+   - **Rule 1:** `IN ACCEPT` from `+dc/trusted_k8s` (permits inter-node Kubernetes/Talos traffic and admin access while blocking all other LAN hosts).
+5. **Per-VM Firewall & Anti-Spoofing (`talos_vm_options` & `ipfilter-net0`):**
+   - Enforces `enabled = true`, `input_policy = "DROP"`, `output_policy = "ACCEPT"`, `dhcp = true`, `ndp = true`, and `macfilter = true` (locks each VM NIC to its assigned hardware MAC address).
+   - Enforces `ipfilter = true` paired with a VM-scoped IPSet named `ipfilter-net0` containing only that VM's `/32` IP address (`${each.value.ip}/32`). This prevents any compromised VM from spoofing another node's source IP on `vmbr0` while permitting legitimate node-to-node communication.
+6. **Hardware Root of Trust & Volume Encryption:**
+   - `OVMF` UEFI Secure Boot (`pre_enrolled_keys = false`) + `TPM 2.0` (`tpm_state`) + `LUKS2` volume encryption on `STATE` and `EPHEMERAL` (`lockToState: true`).
+   - Memory ballooning disabled (`ballooning = false`) to prevent host-level memory overcommit and swap exposure.
+
+#### How It Applies the 4Cs & Governing Requirements
+
+- **4Cs Application:** Establishes a default-deny network boundary around the hypervisor and VM interfaces and cryptographically binds OS boot integrity and disk confidentiality to virtual hardware.
+- **Governing Documents:**
+  - **NIST SP 800-53 Rev. 5 (`SC-7` Boundary Protection & `IA-3` Device Identification):** Satisfied by default `DROP` ingress policies, `trusted_k8s` allowlisting, `macfilter`, and `ipfilter-net0` source-IP verification.
+  - **NIST SP 800-53 Rev. 5 (`SC-28` Protection of Information at Rest & `SI-7` System Integrity):** Satisfied by UEFI Secure Boot and TPM 2.0 PCR-sealed LUKS2 encryption (`lockToState: true`), ensuring disk volumes cannot be decrypted if boot measurements change or disks are detached.
+  - **NIST SP 800-190 (§4.5 Hardware & Host Countermeasures) & CIS Benchmarks:** Satisfied by hypervisor VM isolation, disabled memory ballooning, and host-level stateful firewalling.
+
+#### Verification
+
+- **External / Untrusted Network (Tailscale OFF):** `kubectl` requests time out.
+- **External / Untrusted Network (Tailscale ON):** `kubectl` succeeds via the Tailscale API proxy.
+- **Untrusted LAN Host:** ICMP `ping` and TCP scans against the control plane and workers suffer 100% packet loss.
+
+</details>
+
+---
+
+### The Second C: Cluster
+
+The **Cluster** layer protects the Kubernetes control plane, API server endpoint, authentication/authorization policies, and runtime secrets management.
+
+<details>
+<summary>Zero-Trust API Proxy & Identity (Tailscale)</summary>
+
+#### Settings in Place (`apps/tailscale/tailscale.tf`)
+
+- **Tailnet DNS & TLS:** `MagicDNS` and `HTTPS Certificates` enabled in the Tailscale Admin Console.
+- **Tailscale Kubernetes Operator (`v1.104.7`):** Deployed via Terraform Helm release with `apiServerProxyConfig.mode = "true"` and tagged via `operatorConfig.defaultTags`.
+- **RBAC Authorization:** Explicit `ClusterRoleBinding` (`tailscale-operator-admin`) mapping the authenticated Tailscale identity to `cluster-admin`.
+
+```hcl
 resource "helm_release" "tailscale_operator" {
   name       = "tailscale-operator"
-  repository = "https://pkgs.tailscale.com/helmcharts"
+  repository = "[https://pkgs.tailscale.com/helmcharts](https://pkgs.tailscale.com/helmcharts)"
   chart      = "tailscale-operator"
   version    = "1.104.7"
   namespace  = kubernetes_namespace_v1.tailscale.metadata[0].name
@@ -332,137 +444,163 @@ resource "kubernetes_cluster_role_binding_v1" "tailscale_admin" {
   }
 }
 ```
+
+Apply and configure `kubectl` to route through the operator proxy:
+
 ```shell
-terraform plan -out plan
-```
-If the plan shows correct:
-```shell
-terraform apply plan
+terraform -chdir=apps/tailscale plan -out=tfplan
+terraform -chdir=apps/tailscale apply tfplan
 tailscale configure kubeconfig tailscale-operator
 ```
-</details>
-> [!IMPORTANT]
-> Do this step BEFORE turning your firewall on!
 
-<details>
-<summary>Network Perimeter Hardening</summary>
-
-1 - Reserve static DHCP leases on your router for your desktop workstation, Proxmox host, and Talos nodes (the same ones you currently have - just make them permanent)  
-2 - Go to your Proxmox Datacenter -> Firewall -> IPSet  
-	- Create a new IPSet and name it something like 'trusted_k8s' or something that makes sense to you.  
-	- Add each of your node IPs  
-	- Add your desktop workstation IP  
-	- Add the Tailscale CGNAT Subnet (100.64.0.0/10)  
-3 - Go to your Proxmox Datacenter -> Firewall  
-	- Add Rule: Direction: in | Action: ACCEPT | Source: +trusted_k8s | Protocol: tcp | Dest. port: 8006,22  
-	  *Note*: The + in front of your IPSet's name is very important  
-4 - Go to your Proxmox Datacenter -> Firewall  
-	- Options: Firewall: Yes | Input Policy: DROP | Output Policy: ACCEPT  
-5 - Go to your Proxmox Datacenter -> Firewall -> Security Group  
-	- Create a new security group and name it something like 'k8s_nodes' or something that makes sense to you.  
-	- Rule 0: Direction: in | Action: ACCEPT | Protocol: udp | Dest. port: 67:68 | Comment: Allow DHCP  
-	- Rule 1: Direction: in | Action: ACCEPT | Source: +dc/trusted_k8s  
-6 - Go to each of your Talos VMs -> Firewall  
-	- Insert: Security Group -> k8s_nodes and ensure that it is enabled.  
-	- Options: Firewall: Yes | DHCP: Yes | NDP: Yes | MAC filter: Yes | Input Policy: DROP | Output Policy: ACCEPT  
-7 - Verify Perimeter Enforcement  
-	- From somewhere *not* on your LAN with Tailscale OFF: kubectl should time out  
-	- From somewhere *not* on your LAN with Tailscale ON: kubectl should work  
-	- From untrusted host on your LAN: ping your control plane and you should get 100% packet loss  
 </details>
 
-> [!NOTE]
-> **TODO:** Elaborate on deploying Vault
-
 <details>
-<summary>Secrets!</summary> 
+<summary>Centralized Secrets & PKI Management (HashiCorp Vault & cert-manager)</summary>
 
-- Deploy Vault using terraform under homelab/apps/vault and Vault's config under homelab/infrastructure/vault-config
+#### Settings in Place (`apps/vault/vault.tf`, `struct/vault-config/config.tf`, `apps/cert-manager/cert-manager.tf`)
+
+- **HashiCorp Vault:** Deployed into the `vault` namespace via Terraform with Raft integrated storage backed by persistent storage.
+- **Shamir's Secret Sharing & Root Token Revocation:** Initialized with 5 key shares and a 3-key unseal threshold (`vault operator init`). After applying `struct/vault-config` to configure authentication backends and policies, the bootstrap `initial-root-token` is immediately revoked (`vault token revoke -self`).
+- **Automated Certificate Management:** `cert-manager` (`apps/cert-manager/cert-manager.tf`) automates X.509 certificate issuance and rotation for internal cluster workloads.
+
 ```shell
+# Deploy Vault infrastructure
+terraform -chdir=apps/vault apply
+
+# Initialize and unseal (requires 3 of 5 unseal keys)
 kubectl exec -it -n vault vault-0 -- vault operator init
-```
-You will get 5 unseal keys followed by an initial root token. You need to save all of these (for now).
-```shell
-kubectl exec -it -n vault vault-0 -- vault operator unseal <any-of-the-five-keys>
-kubectl exec -it -n vault vault-0 -- vault operator unseal <another-of-the-keys>
-kubectl exec -it -n vault vault-0 -- vault operator unseal <a-third-of-the-keys>
+kubectl exec -it -n vault vault-0 -- vault operator unseal <unseal-key-1>
+kubectl exec -it -n vault vault-0 -- vault operator unseal <unseal-key-2>
+kubectl exec -it -n vault vault-0 -- vault operator unseal <unseal-key-3>
+
+# Configure Vault backends via Terraform and revoke the initial root token
 kubectl port-forward -n vault pod/vault-0 8200:8200 &
-export VAULT_ADDR="http://127.0.0.1:8200"
+export VAULT_ADDR="[http://127.0.0.1:8200](http://127.0.0.1:8200)"
 export VAULT_TOKEN="<initial-root-token>"
-terraform -chdir=../../infrastructure/vault-config apply
+terraform -chdir=struct/vault-config apply
+
 kubectl exec -it -n vault vault-0 -- \
-> env VAULT_TOKEN="<initial-root-token>" vault token revoke -self
+  env VAULT_TOKEN="<initial-root-token>" vault token revoke -self
 ```
+
+#### How It Applies the 4Cs & Governing Requirements
+
+- **4Cs Application:** Eliminates direct exposure of the Kubernetes API server (`6443`) to untrusted networks, enforces cryptographic identity for both OS (`talosconfig` mTLS) and cluster (`tailscale-operator` WireGuard + OAuth) administration, and centralizes secret lifecycle management.
+- **Governing Documents:**
+  - **NSA/CISA *Kubernetes Hardening Guide* (Network Separation, Authentication & Secrets Management):** Satisfied by restricting API server reachability behind an authenticated WireGuard proxy, eliminating SSH access to nodes, encrypting `etcd`/`STATE` at rest, and revoking root bootstrap tokens.
+  - **NIST SP 800-53 Rev. 5 (`AC-2` Account Management, `AC-6` Least Privilege, `IA-2` Identification & Authentication, `SC-8` Transmission Confidentiality, `SC-12` Cryptographic Key Management):** Satisfied by revoking the Vault root token immediately after provisioning, enforcing mTLS/WireGuard transport encryption, and splitting Vault master key custody via Shamir's Secret Sharing.
+  - **CIS *Kubernetes Benchmark* (§1 Control Plane & §5 RBAC):** Satisfied by explicit RBAC bindings and isolated control-plane management endpoints.
+
 </details>
 
-> [!NOTE]
-> **TODO:** Complete the security section
-
-### The Second C: Cluster
+---
 
 ### The Third C: Container
 
+The **Container** layer secures the container runtime, workload isolation boundaries, and the underlying OS image hosting container workloads.
+
+<details>
+<summary>Immutable OS Runtime & Workload Isolation</summary>
+
+#### Settings in Place
+
+- **Immutable Read-Only Root Filesystem:** Talos OS boots from a signed, read-only `squashfs` image into RAM. Host binaries and system directories cannot be modified at runtime, neutralizing persistence mechanisms that rely on modifying host binaries or cron/systemd units.
+- **Minimalist Attack Surface (Image Factory Schematic):** Built with *only* `siderolabs/qemu-guest-agent` (`11.1.1`). Package managers (`apt`, `apk`, `yum`), interactive shells (`/bin/sh`, `/bin/bash`), compilers, and network debugging tools are completely absent from the host OS.
+- **Hardened Runtime & Storage Isolation:** Workloads execute inside `containerd` using Linux kernel namespaces and cgroups, with persistent storage isolated per PVC via `apps/local-path-storage/local-path-storage.tf` and cluster telemetry monitored via `apps/monitoring/grafana.tf` and `apps/k8s-inspect`.
+
+#### How It Applies the 4Cs & Governing Requirements
+
+- **4Cs Application:** Minimizes available binaries and writable host paths so that even if an application container is compromised, privilege escalation and host-level persistence are severely constrained.
+- **Governing Documents:**
+  - **NIST SP 800-190 (*Application Container Security Guide*, §4.1 Image Countermeasures & §4.4 Runtime Countermeasures):** Satisfied by using a minimal, purpose-built OS image without extraneous packages/shells and enforcing an immutable runtime filesystem.
+  - **NIST SP 800-53 Rev. 5 (`CM-7` Least Functionality & `SC-39` Process Isolation):** Satisfied by stripping non-essential services/utilities from the Talos image and isolating workloads via `containerd` namespaces and dedicated persistent volumes.
+  - **CIS *Kubernetes Benchmark* (§5.2 Pod Security Standards):** Aligns with restricted host-access principles by removing host shell/package exposure.
+
+</details>
+
+---
+
 ### The Fourth C: Code
 
-> [!NOTE]
-> **TODO:** Update the tree
+The **Code** layer secures how infrastructure and workloads are defined, versioned, reviewed, and deployed—preventing configuration drift and credential leakage.
+
+<details>
+<summary>Declarative IaC, Patch Management & Secret Hygiene</summary>
+
+#### Settings in Place
+
+- **Modular Infrastructure as Code (`apps/*`, `struct/vault-config/`, `providers.tf`):** All Proxmox VMs and firewall rules, Tailscale operator resources, Vault deployment/policies, `cert-manager`, `local-path-storage`, `monitoring`, and `rancher` are declared in version-controlled Terraform HCL referencing a shared root `providers.tf`.
+- **Declarative Machine Configuration Patching (`struct/talos/patches/` & `scripts/config-talos.sh`):** Cluster configurations are compiled reproducibly from small, auditable YAML patches (`base.yaml`, `controlplane.yaml`, `worker.yaml`, `tpm-encryption.yaml`) rather than imperative manual edits.
+- **Repository Secret Hygiene (`.gitignore` & HCL Sensitivity Controls):**
+  - `.gitignore` explicitly blocks Terraform state/plans (`*.tfstate`, `*.tfstate.*`, `tfplan`, `plan`), secret variable files (`*.tfvars`, `*.auto.tfvars`, `secret*.yaml`), environment files (`.env`), and generated Talos PKI/secrets (`**/talosconfig`, `**/secrets.yaml`, `**/controlplane.yaml`, `**/worker.yaml`, `**/talos/generated/**`).
+  - Sensitive provider inputs (`tailscale_cid`, `tailscale_secret`, Proxmox API tokens) are declared with `sensitive = true` in `variables.tf` so secrets are masked in CLI output and plan logs.
+
+#### How It Applies the 4Cs & Governing Requirements
+
+- **4Cs Application:** Treats infrastructure and security policies as auditable, repeatable source code while ensuring cryptographic keys, state files, and tokens never enter version control.
+- **Governing Documents:**
+  - **NIST SP 800-53 Rev. 5 (`CM-2` Baseline Configuration, `CM-3` Configuration Change Control, `SA-10` Developer Configuration Management):** Satisfied by maintaining declarative Terraform HCL and Talos YAML patches in Git for deterministic rebuilds and drift detection.
+  - **NIST SP 800-53 Rev. 5 (`IA-5(7)` No Embedded Unencrypted Static Authenticators) & OWASP *Secrets Management* / *IaC Security Cheat Sheets*:** Satisfied by excluding `.tfvars`, `.tfstate`, and `secrets.yaml` via `.gitignore`, marking sensitive variables in Terraform, and delegating runtime secrets to HashiCorp Vault.
+
+</details>
+
+---
+
+## Repository Structure
 
 ```console
 homelab/
 ├── apps
-│   ├── cert-manager
-│   │   ├── cert-manager.tf
-│   │   ├── providers.tf -> ../../providers.tf
-│   │   ├── terraform.tfstate
-│   │   └── terraform.tfstate.backup
-│   ├── local-path-storage
-│   │   ├── local-path-storage.tf
-│   │   ├── providers.tf -> ../../providers.tf
-│   │   ├── terraform.tfstate
-│   │   └── terraform.tfstate.backup
-│   ├── monitoring
-│   │   ├── grafana.tf
-│   │   ├── providers.tf -> ../../providers.tf
-│   │   ├── terraform.tfstate
-│   │   ├── terraform.tfstate.backup
-│   │   └── variables.tf
-│   └── rancher
-│       ├── providers.tf -> ../../providers.tf
-│       ├── rancher.tf
-│       ├── terraform.tfstate
-│       ├── terraform.tfstate.backup
-│       └── variables.tf
+│   ├── cert-manager
+│   │   ├── cert-manager.tf
+│   │   └── providers.tf -> ../../providers.tf
+│   ├── k8s-inspect
+│   │   └── providers.tf -> ../../providers.tf
+│   ├── local-path-storage
+│   │   ├── local-path-storage.tf
+│   │   └── providers.tf -> ../../providers.tf
+│   ├── monitoring
+│   │   ├── grafana.tf
+│   │   ├── providers.tf -> ../../providers.tf
+│   │   └── variables.tf
+│   ├── proxmox
+│   │   ├── firewall.tf
+│   │   ├── providers.tf -> ../../providers.tf
+│   │   ├── proxmox.tf
+│   │   └── variables.tf
+│   ├── rancher
+│   │   ├── providers.tf -> ../../providers.tf
+│   │   ├── rancher.tf
+│   │   └── variables.tf
+│   ├── tailscale
+│   │   ├── providers.tf -> ../../providers.tf
+│   │   ├── tailscale.tf
+│   │   └── variables.tf
+│   └── vault
+│       ├── providers.tf -> ../../providers.tf
+│       ├── terraform.tfstate
+│       ├── terraform.tfstate.backup
+│       └── vault.tf
 ├── providers.tf
 ├── README.md
 ├── scripts
-│   └── restartEverything.sh
-├── talos
-│   ├── controlplane.yaml
-│   ├── talosconfig
-│   └── worker.yaml
-└── terraform
-    ├── k8s-inspect
-    │   ├── providers.tf -> ../../providers.tf
-    │   ├── terraform.tfstate
-    │   └── terraform.tfstate.backup
-    ├── proxmox
-    │   ├── providers.tf -> ../../providers.tf
-    │   ├── proxmox.tf
-    │   ├── terraform.tfstate
-    │   └── variables.tf
-    ├── tailscale
-    │   ├── providers.tf -> ../../providers.tf
-    │   ├── tailscale.tf
-    │   ├── terraform.tfstate
-    │   ├── terraform.tfstate.backup
-    │   └── variables.tf
-    ├── vault
-    │   ├── providers.tf -> ../../providers.tf
-    │   ├── terraform.tfstate
-    │   ├── terraform.tfstate.backup
-    │   └── vault.tf
+│   ├── config-talos.sh
+│   ├── initUpgradeEverything.sh
+│   └── restartEverything.sh
+└── struct
+    ├── talos
+    │   ├── generated
+    │   │   ├── controlplane.yaml
+    │   │   ├── secrets.yaml
+    │   │   ├── talosconfig
+    │   │   └── worker.yaml
+    │   └── patches
+    │       ├── base.yaml
+    │       ├── controlplane.yaml
+    │       ├── tpm-encryption.yaml
+    │       └── worker.yaml
     └── vault-config
         ├── config.tf
-        ├── providers.tf -> ../../providers.tf
-        └── terraform.tfstate
+        └── providers.tf -> ../../providers.tf
 ```
