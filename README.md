@@ -1,4 +1,4 @@
-# Strain-Inevitable's Talos OS Kubernetes Home Lab
+# Strain-Inevitable's Talos OS Kubernetes Home Lab (WIP)
 
 A declarative, defense-in-depth Kubernetes homelab built on **Proxmox VE**, **Talos OS**, **HashiCorp Terraform**, **Tailscale**, and **HashiCorp Vault**.
 
